@@ -121,6 +121,22 @@ $U/_forktest: $U/forktest.o $(ULIB)
 	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
 	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
 
+# --- Process accounting: acct and accd link the accounting library. ---
+# Build against the fake syscall provider with:  make clean; make ACCT_MOCK=1 qemu
+ifdef ACCT_MOCK
+CFLAGS += -DACCT_MOCK
+endif
+
+ACCTLIB = $U/acctlib.o $U/acct_mock.o
+
+$U/_acct: $U/acct.o $(ACCTLIB) $(ULIB) $U/user.ld
+	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $U/acct.o $(ACCTLIB) $(ULIB)
+	$(OBJDUMP) -S $@ > $U/acct.asm
+
+$U/_accd: $U/accd.o $(ACCTLIB) $(ULIB) $U/user.ld
+	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $U/accd.o $(ACCTLIB) $(ULIB)
+	$(OBJDUMP) -S $@ > $U/accd.asm
+
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
 
@@ -151,6 +167,16 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_acct\
+	$U/_accd\
+	$U/_pstest\
+	$U/_acctdump\
+	$U/_cpuhog\
+	$U/_sleeper\
+	$U/_memhog\
+	$U/_forker\
+	$U/_ctxping\
+	$U/_syscaller\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

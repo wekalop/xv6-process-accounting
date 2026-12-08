@@ -21,3 +21,8 @@
 #define SYS_mkdir  20
 #define SYS_close  21
 #define SYS_sync   22
+
+// Process accounting project
+#define SYS_getprocs 23
+#define SYS_sysstat  24
+#define SYS_getacct  25

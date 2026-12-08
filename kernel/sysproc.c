@@ -110,3 +110,37 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// ---------------------------------------------------------------
+// Process accounting system calls (see kernel/pstat.h, docs/api.md)
+// Scaffold stubs: they return 0 until the owners implement them.
+// ---------------------------------------------------------------
+
+// int getprocs(struct pstat *dst, int max)
+// Owner: member 2. Fill up to max entries, return the count or -1.
+uint64
+sys_getprocs(void)
+{
+  // TODO(member 2): argaddr(0, &dst); argint(1, &max);
+  //   validate max > 0, then return getprocs(dst, max) (proc.c).
+  return 0;
+}
+
+// int sysstat(struct sysstat *dst)
+// Owner: member 2. Fill machine-wide stats, return 0 or -1.
+uint64
+sys_sysstat(void)
+{
+  // TODO(member 2): ticks (under tickslock), ncpu, nproc,
+  //   freemem (kfreemem() in kalloc.c), idleticks; one copyout.
+  return 0;
+}
+
+// int getacct(struct acctrec *dst, int max, uint since)
+// Owner: member 3. Copy exit records with seq > since, oldest first.
+uint64
+sys_getacct(void)
+{
+  // TODO(member 3): read from the acctlog ring buffer in proc.c.
+  return 0;
+}

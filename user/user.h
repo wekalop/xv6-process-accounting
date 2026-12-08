@@ -1,6 +1,9 @@
 #define SBRK_ERROR ((char *)-1)
 
 struct stat;
+struct pstat;
+struct sysstat;
+struct acctrec;
 
 // system calls
 int fork(void);
@@ -25,6 +28,11 @@ char *sys_sbrk(int, int);
 int pause(int);
 int uptime(void);
 int sync(void);
+
+// process accounting (see kernel/pstat.h, docs/api.md)
+int getprocs(struct pstat *, int max);
+int sysstat(struct sysstat *);
+int getacct(struct acctrec *, int max, uint since);
 
 // ulib.c
 int stat(const char *, struct stat *);
