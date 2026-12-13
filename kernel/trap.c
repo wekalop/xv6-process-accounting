@@ -82,8 +82,10 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
+   if(which_dev == 2){
+    acct_tick(1);
     yield();
+  }
 
   prepare_return();
 

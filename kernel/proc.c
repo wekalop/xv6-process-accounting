@@ -102,6 +102,54 @@ allocpid()
   return pid;
 }
 
+// Clear the accounting counters. p->lock must be held.
+// ticks is read without tickslock on purpose: clockintr() holds
+// tickslock while wakeup() takes p->lock, so taking tickslock here
+// could deadlock.
+static void
+acct_reset(struct proc *p)
+{
+  p->starttick = ticks;
+  p->utime = 0;
+  p->stime = 0;
+  p->nsched = 0;
+  p->nvcsw = 0;
+  p->nivcsw = 0;
+  p->nsyscall = 0;
+  p->maxsz = 0;
+}
+
+// Charge one timer tick on this CPU.
+// Called from the trap handlers with no p->lock held.
+// user is 1 if the tick interrupted user code, 0 for kernel code.
+void
+acct_tick(int user)
+{
+  struct proc *p = myproc();
+
+  if(p == 0){
+    // Interrupted the scheduler: the CPU was idle.
+    // Interrupts are off here, so mycpu() is safe.
+    mycpu()->idleticks++;
+    return;
+  }
+
+  acquire(&p->lock);
+  if(user)
+    p->utime++;
+  else
+    p->stime++;
+  release(&p->lock);
+}
+
+// Call after p->sz grows.
+void
+acct_peak(struct proc *p)
+{
+  if(p->sz > p->maxsz)
+    p->maxsz = p->sz;
+}
+
 // Look in the process table for an UNUSED proc.
 // If found, initialize state required to run in the kernel,
 // and return with p->lock held.
@@ -124,6 +172,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  acct_reset(p);
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -168,6 +217,7 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+  acct_reset(p);
 }
 
 // Create a user page table for a given process, with no user memory,
@@ -250,6 +300,7 @@ growproc(int n)
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
   p->sz = sz;
+  acct_peak(p);
   return 0;
 }
 
@@ -274,6 +325,7 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  acct_peak(np);
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -449,6 +501,7 @@ scheduler(void)
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+        p->nsched++;
         c->proc = p;
         swtch(&c->context, &p->context);
 
@@ -503,6 +556,7 @@ yield(void)
   struct proc *p = myproc();
   acquire(&p->lock);
   p->state = RUNNABLE;
+  p->nivcsw++;
   sched();
   release(&p->lock);
 }
@@ -566,6 +620,7 @@ sleep(void)
   acquire(&p->lock);
   if (p->chan != 0) {
     p->state = SLEEPING;
+    p->nvcsw++;
     sched();
   }
   release(&p->lock);
@@ -699,5 +754,13 @@ procdump(void)
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
+    printk(" ut=%u st=%u sched=%u vcsw=%u ivcsw=%u",
+           p->utime, p->stime, p->nsched, p->nvcsw, p->nivcsw);
+    printk(" sys=%u start=%u mem=%luK peak=%luK",
+           p->nsyscall, p->starttick, p->sz / 1024, p->maxsz / 1024);
+  }
+    for(int i = 0; i < NCPU; i++){
+    if(cpus[i].idleticks)
+      printk("cpu%d idle=%u\n", i, cpus[i].idleticks);
   }
 }
