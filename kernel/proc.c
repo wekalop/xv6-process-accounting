@@ -5,12 +5,21 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
-
+#include "pstat.h"
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
 
 struct proc *initproc;
+
+#define ACCTLOG_SIZE 128
+
+struct {
+  struct spinlock lock;
+  struct acctrec records[ACCTLOG_SIZE];
+  uint next_seq;
+  uint count;
+} acctlog;
 
 int nextpid = 1;
 struct spinlock pid_lock;
@@ -51,6 +60,10 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&acctlog.lock, "acctlog");
+  acctlog.next_seq = 1;
+  acctlog.count = 0;
+
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -110,7 +123,11 @@ static struct proc *
 allocproc(void)
 {
   struct proc *p;
+  uint starttick;
 
+  acquire(&tickslock);
+  starttick = ticks;
+  release(&tickslock);
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
     if (p->state == UNUSED) {
@@ -124,7 +141,15 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-
+    // Initialize process accounting fields.
+  p->maxsz = 0;
+  p->utime = 0;
+  p->stime = 0;
+  p->nsched = 0;
+  p->nvcsw = 0;
+  p->nivcsw = 0;
+  p->nsyscall = 0;
+  p->starttick = starttick;
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
     freeproc(p);
@@ -232,6 +257,8 @@ userinit(void)
 
 // Grow or shrink user memory by n bytes.
 // Return 0 on success, -1 on failure.
+// Grow or shrink user memory by n bytes.
+// Return 0 on success, -1 on failure.
 int
 growproc(int n)
 {
@@ -239,6 +266,7 @@ growproc(int n)
   struct proc *p = myproc();
 
   sz = p->sz;
+
   if (n > 0) {
     if (sz + n > TRAPFRAME) {
       return -1;
@@ -249,9 +277,20 @@ growproc(int n)
   } else if (n < 0) {
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
+
   p->sz = sz;
+
+  // Update peak memory usage.
+  acquire(&p->lock);
+  if (p->sz > p->maxsz)
+    p->maxsz = p->sz;
+  release(&p->lock);
+
   return 0;
 }
+
+
+
 
 // Create a new process, copying the parent.
 // Sets up child kernel stack to return as if from fork() system call.
@@ -274,7 +313,7 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
-
+  np->maxsz = np->sz;
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
@@ -344,6 +383,9 @@ kexit(int status)
   end_op();
   p->cwd = 0;
 
+  acquire(&tickslock);
+  uint endtick = ticks;
+  release(&tickslock);
   acquire(&wait_lock);
 
   // Give any children to init.
@@ -355,8 +397,8 @@ kexit(int status)
   acquire(&p->lock);
 
   p->xstate = status;
+  acct_exit(p, endtick);
   p->state = ZOMBIE;
-
   release(&wait_lock);
 
   // Jump into the scheduler, never to return.
@@ -700,4 +742,84 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+void
+acct_exit(struct proc *p, uint endtick)
+{
+  struct acctrec rec;
+
+
+  // Prepare the accounting record.
+  rec.pid = p->pid;
+  rec.ppid = p->parent ? p->parent->pid : 0;
+  safestrcpy(rec.name, p->name, sizeof(rec.name));
+  rec.starttick = p->starttick;
+  rec.endtick = endtick;
+  rec.utime = p->utime;
+  rec.stime = p->stime;
+  rec.maxsz = p->maxsz;
+  rec.nvcsw = p->nvcsw;
+  rec.nivcsw = p->nivcsw;
+  rec.xstate = p->xstate;
+
+  // Add the record to the ring buffer.
+  acquire(&acctlog.lock);
+
+  rec.seq = acctlog.next_seq++;
+  acctlog.records[(rec.seq - 1) % ACCTLOG_SIZE] = rec;
+
+  if (acctlog.count < ACCTLOG_SIZE)
+    acctlog.count++;
+
+  release(&acctlog.lock);
+}
+
+int
+getacct(uint64 dst, int max, uint since)
+{
+  struct proc *p = myproc();
+  struct acctrec rec;
+  uint first, last;
+  int copied = 0;
+
+  if (max <= 0)
+    return -1;
+
+  if (max > ACCTLOG_SIZE)
+    max = ACCTLOG_SIZE;
+
+  // Get the available sequence range.
+  acquire(&acctlog.lock);
+  last = acctlog.next_seq - 1;
+  first = acctlog.next_seq - acctlog.count;
+  release(&acctlog.lock);
+
+  if (since >= last)
+    return 0;
+
+  if (first <= since)
+    first = since + 1;
+
+  // Copy records from oldest to newest.
+  for (uint seq = first; seq <= last && copied < max; seq++) {
+    acquire(&acctlog.lock);
+
+    rec = acctlog.records[(seq - 1) % ACCTLOG_SIZE];
+
+    release(&acctlog.lock);
+
+    // Skip records that were overwritten.
+    if (rec.seq != seq)
+      continue;
+
+    if (copyout(p->pagetable, p->sz,
+                dst + copied * sizeof(rec),
+                (char *)&rec, sizeof(rec)) < 0)
+      return -1;
+
+    copied++;
+  }
+
+  return copied;
 }

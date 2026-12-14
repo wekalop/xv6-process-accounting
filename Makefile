@@ -177,6 +177,7 @@ UPROGS=\
 	$U/_forker\
 	$U/_ctxping\
 	$U/_syscaller\
+	$U/_accttest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

@@ -44,5 +44,27 @@ TODO(member 2): fields, return values, error cases, example.
 
 ## `int getacct(struct acctrec *buf, int max, uint since)` (SYS 25)
 
-TODO(member 3): returns records with `seq > since`, oldest first. Describe how
-a caller detects dropped records from the sequence gap.
+Returns up to `max` exit records whose sequence number is greater than
+`since`, ordered from oldest to newest.
+
+The ring buffer stores at most 128 records. If `max` is greater than
+128, it is limited to 128.
+
+
+| Return | Meaning |
+|---|---|
+| `n > 0` | Number of records copied to `buf` |
+| `0` | No newer records are available |
+| `-1` | `max <= 0`, `since < 0`, or `buf` is not valid user memory |
+
+
+Dropped records can be detected using the sequence numbers. If the first
+returned record has a sequence number greater than `since + 1`, some older
+records have been overwritten because the ring buffer was full.
+
+Example:
+
+```c
+struct acctrec records[128];
+int n = getacct(records, 128, 0);
+```
