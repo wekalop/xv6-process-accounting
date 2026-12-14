@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pstat.h"
 
 struct cpu cpus[NCPU];
 
@@ -700,4 +701,47 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+
+
+// Copy up to max process snapshots into the user buffer at dist.
+//Returns the number of entries written, -1 on a bad address
+int
+getprocs(uint64 dst, int max)
+{
+struct proc *p;
+struct pstat ps;  //one entry on the stack, never an array
+int n=0;
+
+for(p=proc; p< &proc[NPROC] && n<max; p++){
+acquire(&wait_lock);
+acquire(&p->lock);
+if(p->state==UNUSED){
+release(&p->lock);
+release(&wait_lock);
+continue;
+}
+ps.pid = p->pid;
+ps.ppid = p->parent? p->parent->pid: 0;
+ps.state = p->state;
+safestrcpy(ps.name, p->name, sizeof(ps.name));
+ps.sz = p->sz;
+ps.maxsz = p->maxsz;
+ps.utime = p->utime;
+ps.stime = p->stime;
+ps.nsched = p->nsched;
+ps.nvcsw = p->nvcsw;
+ps.nivcsw = p->nivcsw;
+ps.nsyscall = p->nsyscall;
+ps.starttick = p->starttick;
+release(&p->lock);
+release(&wait_lock);
+
+if(copyout(myproc()->pagetable, dst + n*sizeof(ps),(char*)&ps, sizeof(ps)) < 0)
+  return -1;
+n++;
+
+}
+return n;
 }
