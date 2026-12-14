@@ -121,9 +121,14 @@ sys_uptime(void)
 uint64
 sys_getprocs(void)
 {
-  // TODO(member 2): argaddr(0, &dst); argint(1, &max);
-  //   validate max > 0, then return getprocs(dst, max) (proc.c).
-  return 0;
+  uint64 dst;
+  int max;
+
+  argaddr(0, &dst);
+  argint(1, &max);
+  if(dst == 0 || max <=0)
+    return -1;
+  return getprocs(dst, max);
 }
 
 // int sysstat(struct sysstat *dst)
