@@ -27,6 +27,7 @@ static struct hslot slots[MAXTRACK];
 static struct acctsys sys;
 static struct pstat snap[64];         // NPROC entries
 static struct acctrec recs[32];
+static char seen[MAXTRACK];           // slot was in the current getprocs() snapshot
 
 // ======================= sampler (member 4) =======================
 
@@ -35,11 +36,124 @@ acct_init(void)
 {
   memset(slots, 0, sizeof(slots));
   memset(&sys, 0, sizeof(sys));
+  memset(seen, 0, sizeof(seen));
+}
+
+// Find a tracked process. The key is (pid, starttick): Xv6 reuses PIDs, and
+// starttick tells a recycled PID apart from its predecessor.
+static struct hslot *
+find_slot(int pid, uint starttick)
+{
+  for(int i = 0; i < MAXTRACK; i++)
+    if(slots[i].used && slots[i].pid == pid && slots[i].starttick == starttick)
+      return &slots[i];
+  return 0;
+}
+
+// Return a zeroed, used slot: a free one if any, otherwise evict the exited
+// slot that exited longest ago. A live slot is never evicted; if the table
+// is full of live processes this returns 0 and the caller skips the process.
+static struct hslot *
+alloc_slot(void)
+{
+  struct hslot *victim = 0;
+
+  for(int i = 0; i < MAXTRACK; i++){
+    if(!slots[i].used){
+      victim = &slots[i];
+      break;
+    }
+  }
+  if(victim == 0){
+    for(int i = 0; i < MAXTRACK; i++){
+      struct hslot *s = &slots[i];
+      if(!s->alive && (victim == 0 || s->last_tick < victim->last_tick))
+        victim = s;
+    }
+  }
+  if(victim == 0)
+    return 0;
+  memset(victim, 0, sizeof(*victim));
+  victim->used = 1;
+  return victim;
+}
+
+// CPU% in tenths of a percent. Guards dt == 0; clamps to 100.0% because a
+// single-threaded Xv6 process cannot use more than one core (tick jitter can
+// make dcpu slightly larger than dt).
+static uint
+pct10_of(uint dcpu, uint dt)
+{
+  uint64 v;
+
+  if(dt == 0)
+    return 0;
+  v = (uint64)1000 * dcpu / dt;
+  return v > 1000 ? 1000 : (uint)v;
+}
+
+static uint
+kb_of(uint64 bytes)
+{
+  uint64 kb = bytes / 1024;
+  return kb > 65535 ? 65535 : (uint)kb;     // mem_kb[] is a ushort ring
+}
+
+// Copy the latest cumulative values of a live process into its slot.
+static void
+slot_from_pstat(struct hslot *s, struct pstat *p, uint now)
+{
+  s->ppid = p->ppid;
+  memmove(s->name, p->name, sizeof(s->name));
+  s->state = p->state;
+  s->alive = 1;
+  s->last_tick = now;
+  s->utime = p->utime;
+  s->stime = p->stime;
+  s->cpu_total = p->utime + p->stime;
+  s->mem_now = p->sz;
+  s->mem_peak = p->maxsz;
+  s->nsched_total = p->nsched;
+  s->nvcsw = p->nvcsw;
+  s->nivcsw = p->nivcsw;
+  s->nsyscall = p->nsyscall;
+}
+
+// Merge one exit record: it carries the exact final totals. Updates an
+// existing slot in place (never counts an exit twice); a process that was
+// born and died between two samples has no slot yet, so create one and mark
+// it short-lived (seen only through the exit log).
+static void
+merge_rec(struct acctrec *r)
+{
+  struct hslot *s = find_slot(r->pid, r->starttick);
+
+  if(s == 0){
+    s = alloc_slot();
+    if(s == 0)
+      return;
+    s->pid = r->pid;
+    s->starttick = r->starttick;
+    s->first_tick = r->starttick;
+    s->shortlived = 1;
+  }
+  s->ppid = r->ppid;
+  memmove(s->name, r->name, sizeof(s->name));
+  s->alive = 0;
+  s->last_tick = r->endtick;
+  s->utime = r->utime;
+  s->stime = r->stime;
+  s->cpu_total = r->utime + r->stime;
+  s->prev_cpu = s->cpu_total;
+  s->mem_peak = r->maxsz;
+  s->nvcsw = r->nvcsw;
+  s->nivcsw = r->nivcsw;
+  s->xstate = r->xstate;
 }
 
 // One sampling step (playbook Phase 4.3):
 //  1. sysstat + getprocs once; now = ticks
-//  2. find slot by PID (and starttick)
+//  2. find slot by (PID, starttick)
 //  3. new PID: baseline from starttick
 //  4. known PID: pct10 = 1000 * dcpu / dt (guard dt == 0), push to rings
 //  5. alive slots missing from snapshot -> exited
@@ -48,13 +162,105 @@ acct_init(void)
 int
 acct_sample(void)
 {
-  // TODO(member 4)
-  if(SRC_sysstat(&sys.now) < 0)
+  struct sysstat cur;        // 40 bytes: fine on the stack
+  uint now;
+  int n, got;
+
+  // Read everything before committing any state, so a failed syscall
+  // leaves the previous sample intact.
+  if(SRC_sysstat(&cur) < 0)
     return -1;
-  if(SRC_getprocs(snap, 64) < 0)
+  n = SRC_getprocs(snap, 64);
+  if(n < 0)
     return -1;
-  if(SRC_getacct(recs, 32, sys.last_seq) < 0)
-    return -1;
+  now = cur.ticks;
+  sys.prev = sys.now;
+  sys.now = cur;
+
+  // Machine-wide CPU busy% from the idle ticks of all CPUs.
+  if(sys.nsamples > 0){
+    uint dt = sys.now.ticks - sys.prev.ticks;
+    uint cap = dt * sys.now.ncpu;          // CPU-ticks available in the window
+    if(cap > 0){
+      uint didle = sys.now.idleticks - sys.prev.idleticks;
+      if(didle > cap)
+        didle = cap;
+      sys.busy10 = 1000 - (uint)((uint64)1000 * didle / cap);
+    }
+  }
+
+  // Live processes.
+  memset(seen, 0, sizeof(seen));
+  for(int i = 0; i < n; i++){
+    struct pstat *p = &snap[i];
+    struct hslot *s = find_slot(p->pid, p->starttick);
+    uint cpu = p->utime + p->stime;
+    uint dcpu, dt;
+    int fresh = (s == 0);
+
+    if(fresh){
+      s = alloc_slot();
+      if(s == 0)
+        continue;                          // table full of live processes
+      s->pid = p->pid;
+      s->starttick = p->starttick;
+      s->first_tick = p->starttick;
+      dcpu = cpu;                          // baseline = process start
+      dt = now - p->starttick;
+    } else if(!s->alive){
+      // Already closed by its exit record but still a zombie in the table:
+      // do not revive it.
+      seen[s - slots] = 1;
+      continue;
+    } else {
+      dcpu = cpu - s->prev_cpu;            // unsigned: wrap-around safe
+      dt = now - s->prev_tick;             // real elapsed ticks, not nominal
+    }
+
+    seen[s - slots] = 1;
+    slot_from_pstat(s, p, now);
+    if(fresh || dt > 0){                   // dt == 0: no interval elapsed
+      s->prev_cpu = cpu;
+      s->prev_tick = now;
+      hist_push(s, pct10_of(dcpu, dt), kb_of(p->sz));
+    }
+  }
+
+  // Alive but absent from the snapshot -> it has exited.
+  for(int i = 0; i < MAXTRACK; i++){
+    if(slots[i].used && slots[i].alive && !seen[i]){
+      slots[i].alive = 0;
+      slots[i].last_tick = now;
+    }
+  }
+
+  // Exit log: exact final values, and the only trace of processes that were
+  // born and died between two samples. Records older than this session
+  // (first sample) only advance last_seq. They are not merged or counted
+  // as dropped.
+  {
+    int baseline = (sys.nsamples == 0);
+    for(;;){
+      uint before = sys.last_seq;
+      got = SRC_getacct(recs, 32, sys.last_seq);
+      if(got < 0)
+        return -1;
+      for(int i = 0; i < got; i++){
+        struct acctrec *r = &recs[i];
+        if(r->seq <= sys.last_seq)
+          continue;                        // defensive: never merge twice
+        if(!baseline){
+          if(r->seq > sys.last_seq + 1)    // sequence gap = overwritten records
+            sys.dropped += r->seq - sys.last_seq - 1;
+          merge_rec(r);
+        }
+        sys.last_seq = r->seq;
+      }
+      if(got < 32 || sys.last_seq == before)
+        break;
+    }
+  }
+
   sys.nsamples++;
   return 0;
 }
