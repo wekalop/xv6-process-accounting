@@ -4,7 +4,9 @@
 // Done when: the table matches Ctrl-P, and bad arguments
 // (null pointer, max of 0) return -1 without a kernel panic.
 
+
 #include "kernel/types.h"
+#include "kernel/stat.h"
 #include "kernel/pstat.h"
 #include "user/user.h"
 
