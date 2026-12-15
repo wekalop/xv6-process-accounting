@@ -1,29 +1,34 @@
-// pstest: smoke test for getprocs() and sysstat() (playbook Phase 2.4).
-// Owner: member 2.
-//
-// Done when: the table matches Ctrl-P, and bad arguments
-// (null pointer, max of 0) return -1 without a kernel panic.
-
-
 #include "kernel/types.h"
 #include "kernel/stat.h"
 #include "kernel/pstat.h"
 #include "user/user.h"
 
-// Global: 64 entries do not fit on the one-page user stack.
-static struct pstat tab[64];
+static struct pstat tab[64];   // global: too big for the 4 KB stack
 
 int
-main(int argc, char **argv)
+main(void)
 {
-  int n = getprocs(tab, 64);
+  struct sysstat s;
+  int n;
+
+  n = getprocs(tab, 64);
   printf("getprocs returned %d\n", n);
   for(int i = 0; i < n; i++)
     printf("%d %d %d %s sz=%d utime=%d stime=%d\n",
            tab[i].pid, tab[i].ppid, tab[i].state, tab[i].name,
            (int)tab[i].sz, tab[i].utime, tab[i].stime);
 
-  // TODO(member 2): sysstat() output and the error-path checks:
-  //   getprocs(0, 64), getprocs(tab, 0), getprocs((void*)0xffffffffff, 64)
+  if(sysstat(&s) == 0)
+    printf("sysstat: ticks=%d ncpu=%d nproc=%d freemem=%d idleticks=%d\n",
+           s.ticks, s.ncpu, s.nproc, (int)s.freemem, s.idleticks);
+  else
+    printf("sysstat failed\n");
+
+  printf("error checks (each should print -1):\n");
+  printf("  getprocs(0, 64)        = %d\n", getprocs(0, 64));
+  printf("  getprocs(tab, 0)       = %d\n", getprocs(tab, 0));
+  printf("  getprocs(tab, -1)      = %d\n", getprocs(tab, -1));
+  printf("  getprocs(badptr, 64)   = %d\n", getprocs((struct pstat*)0xffffffffffUL, 64));
+  printf("  sysstat(0)             = %d\n", sysstat(0));
   exit(0);
 }
