@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "pstat.h"
 
 uint64
 sys_exit(void)
@@ -133,11 +134,17 @@ sys_getprocs(void)
 
 // int sysstat(struct sysstat *dst)
 // Owner: member 2. Fill machine-wide stats, return 0 or -1.
-uint64
-sys_sysstat(void)
-{
-  // TODO(member 2): ticks (under tickslock), ncpu, nproc,
-  //   freemem (kfreemem() in kalloc.c), idleticks; one copyout.
+  uint64
+  sys_sysstat(void)
+  {
+    uint64 dst;
+    struct sysstat s;
+   argaddr(0, &dst);
+   if(dst == 0)
+     return -1;
+   fillsysstat(&s);
+   if(copyout(myproc()->pagetable, myproc()->sz, dst, (char*)&s, sizeof(s)) < 0)
+     return -1;
   return 0;
 }
 
