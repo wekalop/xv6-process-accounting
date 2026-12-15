@@ -745,3 +745,32 @@ n++;
 }
 return n;
 }
+
+
+
+// Fill *s with machine-wide numbers.
+void
+fillsysstat(struct sysstat *s)
+{
+struct proc *p;
+uint used = 0;
+uint idle = 0;
+
+acquire(&tickslock);
+s->ticks = ticks;
+release(&tickslock);
+
+s->ncpu = NCPU;
+
+for(p=proc; p< &proc[NPROC]; p++){
+acquire(&p->lock);
+if(p->state != UNUSED)
+  used++;
+release(&p->lock);
+}
+s->nproc = used;
+for(int i =0; i < NCPU; i++)
+  idle += cpus[i].idleticks;
+s->idleticks = idle;
+s->freemem = kfreemem();
+}
