@@ -8,6 +8,7 @@
 #include "pstat.h"
 
 struct cpu cpus[NCPU];
+uint ncpu_started;   // number of CPUs that have entered scheduler()
 
 struct proc proc[NPROC];
 
@@ -431,6 +432,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+   __sync_fetch_and_add(&ncpu_started, 1);
 
   c->proc = 0;
   for (;;) {
@@ -760,7 +762,7 @@ acquire(&tickslock);
 s->ticks = ticks;
 release(&tickslock);
 
-s->ncpu = NCPU;
+s->ncpu = ncpu_started;
 
 for(p=proc; p< &proc[NPROC]; p++){
 acquire(&p->lock);
