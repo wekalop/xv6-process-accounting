@@ -738,7 +738,7 @@ ps.starttick = p->starttick;
 release(&p->lock);
 release(&wait_lock);
 
-if(copyout(myproc()->pagetable, dst + n*sizeof(ps),(char*)&ps, sizeof(ps)) < 0)
+if(copyout(myproc()->pagetable, myproc()->sz, dst + n*sizeof(ps), (char*)&ps, sizeof(ps)) < 0)
   return -1;
 n++;
 
