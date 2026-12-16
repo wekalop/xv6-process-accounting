@@ -753,11 +753,11 @@ procdump(void)
     else
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
-    printk("\n");
     printk(" ut=%u st=%u sched=%u vcsw=%u ivcsw=%u",
-           p->utime, p->stime, p->nsched, p->nvcsw, p->nivcsw);
+      p->utime, p->stime, p->nsched, p->nvcsw, p->nivcsw);
     printk(" sys=%u start=%u mem=%luK peak=%luK",
-           p->nsyscall, p->starttick, p->sz / 1024, p->maxsz / 1024);
+        p->nsyscall, p->starttick, p->sz / 1024, p->maxsz / 1024);
+    printk("\n");
   }
     for(int i = 0; i < NCPU; i++){
     if(cpus[i].idleticks)
