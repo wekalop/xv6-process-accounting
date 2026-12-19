@@ -178,6 +178,7 @@ UPROGS=\
 	$U/_ctxping\
 	$U/_syscaller\
 	$U/_accttest\
+	$U/_exittest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

@@ -154,6 +154,19 @@ sys_getprocs(void)
 uint64
 sys_getacct(void)
 {
-  // TODO(member 3): read from the acctlog ring buffer in proc.c.
-  return 0;
+  uint64 dst;
+  int max;
+  int since;
+
+  // Get arguments from user space.
+  argaddr(0, &dst);
+  argint(1, &max);
+  argint(2, &since);
+
+  // Validate arguments.
+  if (max <= 0 || since < 0)
+    return -1;
+
+  // Read exit records through the helper in proc.c.
+  return getacct(dst, max, (uint)since);
 }

@@ -109,6 +109,8 @@ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
 void            acct_tick(int);
 void            acct_peak(struct proc*);
+void            acct_exit(struct proc*, uint);
+int             getacct(uint64, int, uint);
 
 // swtch.S
 void            swtch(struct context*, struct context*);
