@@ -20,6 +20,7 @@ int
 main(int argc, char *argv[])
 {
   volatile int x = 0;
+  (void)x;   // newer GCC: "set but not used"
 
   if(argc < 2){
     rename_and_run("hog");
