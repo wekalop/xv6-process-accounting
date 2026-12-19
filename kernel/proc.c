@@ -5,12 +5,23 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pstat.h"
 
 struct cpu cpus[NCPU];
+uint ncpu_started;   // number of CPUs that have entered scheduler()
 
 struct proc proc[NPROC];
 
 struct proc *initproc;
+
+#define ACCTLOG_SIZE 128
+
+struct {
+  struct spinlock lock;
+  struct acctrec records[ACCTLOG_SIZE];
+  uint next_seq;
+  uint count;
+} acctlog;
 
 int nextpid = 1;
 struct spinlock pid_lock;
@@ -51,6 +62,10 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&acctlog.lock, "acctlog");
+  acctlog.next_seq = 1;
+  acctlog.count = 0;
+
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -102,6 +117,54 @@ allocpid()
   return pid;
 }
 
+// Clear the accounting counters. p->lock must be held.
+// ticks is read without tickslock on purpose: clockintr() holds
+// tickslock while wakeup() takes p->lock, so taking tickslock here
+// could deadlock.
+static void
+acct_reset(struct proc *p)
+{
+  p->starttick = ticks;
+  p->utime = 0;
+  p->stime = 0;
+  p->nsched = 0;
+  p->nvcsw = 0;
+  p->nivcsw = 0;
+  p->nsyscall = 0;
+  p->maxsz = 0;
+}
+
+// Charge one timer tick on this CPU.
+// Called from the trap handlers with no p->lock held.
+// user is 1 if the tick interrupted user code, 0 for kernel code.
+void
+acct_tick(int user)
+{
+  struct proc *p = myproc();
+
+  if(p == 0){
+    // Interrupted the scheduler: the CPU was idle.
+    // Interrupts are off here, so mycpu() is safe.
+    mycpu()->idleticks++;
+    return;
+  }
+
+  acquire(&p->lock);
+  if(user)
+    p->utime++;
+  else
+    p->stime++;
+  release(&p->lock);
+}
+
+// Call after p->sz grows.
+void
+acct_peak(struct proc *p)
+{
+  if(p->sz > p->maxsz)
+    p->maxsz = p->sz;
+}
+
 // Look in the process table for an UNUSED proc.
 // If found, initialize state required to run in the kernel,
 // and return with p->lock held.
@@ -124,6 +187,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  acct_reset(p);
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -168,6 +232,7 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+  acct_reset(p);
 }
 
 // Create a user page table for a given process, with no user memory,
@@ -239,6 +304,7 @@ growproc(int n)
   struct proc *p = myproc();
 
   sz = p->sz;
+
   if (n > 0) {
     if (sz + n > TRAPFRAME) {
       return -1;
@@ -249,9 +315,14 @@ growproc(int n)
   } else if (n < 0) {
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
+
   p->sz = sz;
+  acct_peak(p);
   return 0;
 }
+
+
+
 
 // Create a new process, copying the parent.
 // Sets up child kernel stack to return as if from fork() system call.
@@ -274,6 +345,7 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  acct_peak(np);
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -344,6 +416,9 @@ kexit(int status)
   end_op();
   p->cwd = 0;
 
+  acquire(&tickslock);
+  uint endtick = ticks;
+  release(&tickslock);
   acquire(&wait_lock);
 
   // Give any children to init.
@@ -355,8 +430,8 @@ kexit(int status)
   acquire(&p->lock);
 
   p->xstate = status;
+  acct_exit(p, endtick);
   p->state = ZOMBIE;
-
   release(&wait_lock);
 
   // Jump into the scheduler, never to return.
@@ -430,6 +505,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+   __sync_fetch_and_add(&ncpu_started, 1);
 
   c->proc = 0;
   for (;;) {
@@ -449,6 +525,7 @@ scheduler(void)
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+        p->nsched++;
         c->proc = p;
         swtch(&c->context, &p->context);
 
@@ -503,6 +580,7 @@ yield(void)
   struct proc *p = myproc();
   acquire(&p->lock);
   p->state = RUNNABLE;
+  p->nivcsw++;
   sched();
   release(&p->lock);
 }
@@ -566,6 +644,7 @@ sleep(void)
   acquire(&p->lock);
   if (p->chan != 0) {
     p->state = SLEEPING;
+    p->nvcsw++;
     sched();
   }
   release(&p->lock);
@@ -698,6 +777,166 @@ procdump(void)
     else
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
+    printk(" ut=%u st=%u sched=%u vcsw=%u ivcsw=%u",
+      p->utime, p->stime, p->nsched, p->nvcsw, p->nivcsw);
+    printk(" sys=%u start=%u mem=%luK peak=%luK",
+        p->nsyscall, p->starttick, p->sz / 1024, p->maxsz / 1024);
     printk("\n");
   }
+    for(int i = 0; i < NCPU; i++){
+    if(cpus[i].idleticks)
+      printk("cpu%d idle=%u\n", i, cpus[i].idleticks);
+  }
+}
+
+
+
+// Copy up to max process snapshots into the user buffer at dist.
+//Returns the number of entries written, -1 on a bad address
+int
+getprocs(uint64 dst, int max)
+{
+struct proc *p;
+struct pstat ps;  //one entry on the stack, never an array
+int n=0;
+
+for(p=proc; p< &proc[NPROC] && n<max; p++){
+acquire(&wait_lock);
+acquire(&p->lock);
+if(p->state==UNUSED){
+release(&p->lock);
+release(&wait_lock);
+continue;
+}
+ps.pid = p->pid;
+ps.ppid = p->parent? p->parent->pid: 0;
+ps.state = p->state;
+safestrcpy(ps.name, p->name, sizeof(ps.name));
+ps.sz = p->sz;
+ps.maxsz = p->maxsz;
+ps.utime = p->utime;
+ps.stime = p->stime;
+ps.nsched = p->nsched;
+ps.nvcsw = p->nvcsw;
+ps.nivcsw = p->nivcsw;
+ps.nsyscall = p->nsyscall;
+ps.starttick = p->starttick;
+release(&p->lock);
+release(&wait_lock);
+
+if(copyout(myproc()->pagetable, myproc()->sz, dst + n*sizeof(ps), (char*)&ps, sizeof(ps)) < 0)
+  return -1;
+n++;
+
+}
+return n;
+}
+
+
+
+// Fill *s with machine-wide numbers.
+void
+fillsysstat(struct sysstat *s)
+{
+struct proc *p;
+uint used = 0;
+uint idle = 0;
+
+acquire(&tickslock);
+s->ticks = ticks;
+release(&tickslock);
+
+s->ncpu = ncpu_started;
+
+for(p=proc; p< &proc[NPROC]; p++){
+acquire(&p->lock);
+if(p->state != UNUSED)
+  used++;
+release(&p->lock);
+}
+s->nproc = used;
+for(int i =0; i < NCPU; i++)
+  idle += cpus[i].idleticks;
+s->idleticks = idle;
+s->freemem = kfreemem();
+}
+
+void
+acct_exit(struct proc *p, uint endtick)
+{
+  struct acctrec rec;
+
+
+  // Prepare the accounting record.
+  rec.pid = p->pid;
+  rec.ppid = p->parent ? p->parent->pid : 0;
+  safestrcpy(rec.name, p->name, sizeof(rec.name));
+  rec.starttick = p->starttick;
+  rec.endtick = endtick;
+  rec.utime = p->utime;
+  rec.stime = p->stime;
+  rec.maxsz = p->maxsz;
+  rec.nvcsw = p->nvcsw;
+  rec.nivcsw = p->nivcsw;
+  rec.xstate = p->xstate;
+
+  // Add the record to the ring buffer.
+  acquire(&acctlog.lock);
+
+  rec.seq = acctlog.next_seq++;
+  acctlog.records[(rec.seq - 1) % ACCTLOG_SIZE] = rec;
+
+  if (acctlog.count < ACCTLOG_SIZE)
+    acctlog.count++;
+
+  release(&acctlog.lock);
+}
+
+int
+getacct(uint64 dst, int max, uint since)
+{
+  struct proc *p = myproc();
+  struct acctrec rec;
+  uint first, last;
+  int copied = 0;
+
+  if (max <= 0)
+    return -1;
+
+  if (max > ACCTLOG_SIZE)
+    max = ACCTLOG_SIZE;
+
+  // Get the available sequence range.
+  acquire(&acctlog.lock);
+  last = acctlog.next_seq - 1;
+  first = acctlog.next_seq - acctlog.count;
+  release(&acctlog.lock);
+
+  if (since >= last)
+    return 0;
+
+  if (first <= since)
+    first = since + 1;
+
+  // Copy records from oldest to newest.
+  for (uint seq = first; seq <= last && copied < max; seq++) {
+    acquire(&acctlog.lock);
+
+    rec = acctlog.records[(seq - 1) % ACCTLOG_SIZE];
+
+    release(&acctlog.lock);
+
+    // Skip records that were overwritten.
+    if (rec.seq != seq)
+      continue;
+
+    if (copyout(p->pagetable, p->sz,
+                dst + copied * sizeof(rec),
+                (char *)&rec, sizeof(rec)) < 0)
+      return -1;
+
+    copied++;
+  }
+
+  return copied;
 }

@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "pstat.h"
 
 uint64
 sys_exit(void)
@@ -60,6 +61,7 @@ sys_sbrk(void)
     if (addr + n > TRAPFRAME)
       return -1;
     myproc()->sz += n;
+    acct_peak(myproc());
   }
   return addr;
 }
@@ -121,18 +123,29 @@ sys_uptime(void)
 uint64
 sys_getprocs(void)
 {
-  // TODO(member 2): argaddr(0, &dst); argint(1, &max);
-  //   validate max > 0, then return getprocs(dst, max) (proc.c).
-  return 0;
+  uint64 dst;
+  int max;
+
+  argaddr(0, &dst);
+  argint(1, &max);
+  if(dst == 0 || max <=0)
+    return -1;
+  return getprocs(dst, max);
 }
 
 // int sysstat(struct sysstat *dst)
 // Owner: member 2. Fill machine-wide stats, return 0 or -1.
-uint64
-sys_sysstat(void)
-{
-  // TODO(member 2): ticks (under tickslock), ncpu, nproc,
-  //   freemem (kfreemem() in kalloc.c), idleticks; one copyout.
+  uint64
+  sys_sysstat(void)
+  {
+    uint64 dst;
+    struct sysstat s;
+   argaddr(0, &dst);
+   if(dst == 0)
+     return -1;
+   fillsysstat(&s);
+   if(copyout(myproc()->pagetable, myproc()->sz, dst, (char*)&s, sizeof(s)) < 0)
+     return -1;
   return 0;
 }
 
@@ -141,6 +154,19 @@ sys_sysstat(void)
 uint64
 sys_getacct(void)
 {
-  // TODO(member 3): read from the acctlog ring buffer in proc.c.
-  return 0;
+  uint64 dst;
+  int max;
+  int since;
+
+  // Get arguments from user space.
+  argaddr(0, &dst);
+  argint(1, &max);
+  argint(2, &since);
+
+  // Validate arguments.
+  if (max <= 0 || since < 0)
+    return -1;
+
+  // Read exit records through the helper in proc.c.
+  return getacct(dst, max, (uint)since);
 }
