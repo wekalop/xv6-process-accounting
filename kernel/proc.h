@@ -24,6 +24,7 @@ struct cpu {
   struct context context; // swtch() here to enter scheduler().
   int noff;               // Depth of push_off() nesting.
   int intena;             // Were interrupts enabled before push_off()?
+  uint idleticks;             // Timer ticks seen while no process was running.
 };
 
 extern struct cpu cpus[NCPU];
@@ -101,4 +102,16 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  // Process accounting.
+  // utime, stime, nsched, nvcsw and nivcsw are changed with p->lock held.
+  // nsyscall and maxsz are changed only by the process itself, without
+  // the lock; another CPU may read a slightly old value.
+  uint starttick;              // ticks when the slot was allocated
+  uint utime;                  // timer ticks taken in user mode
+  uint stime;                  // timer ticks taken in kernel mode
+  uint nsched;                 // times switched onto a CPU
+  uint nvcsw;                  // voluntary switches (slept)
+  uint nivcsw;                 // involuntary switches (yielded on a tick)
+  uint nsyscall;               // system calls made
+  uint64 maxsz;                // largest sz so far, in bytes
 };

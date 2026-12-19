@@ -60,6 +60,7 @@ sys_sbrk(void)
     if (addr + n > TRAPFRAME)
       return -1;
     myproc()->sz += n;
+    acct_peak(myproc());
   }
   return addr;
 }
