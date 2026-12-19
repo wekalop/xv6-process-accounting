@@ -5,8 +5,10 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pstat.h"
 
 struct cpu cpus[NCPU];
+uint ncpu_started;   // number of CPUs that have entered scheduler()
 
 struct proc proc[NPROC];
 
@@ -482,6 +484,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+   __sync_fetch_and_add(&ncpu_started, 1);
 
   c->proc = 0;
   for (;;) {
@@ -763,4 +766,76 @@ procdump(void)
     if(cpus[i].idleticks)
       printk("cpu%d idle=%u\n", i, cpus[i].idleticks);
   }
+}
+
+
+
+// Copy up to max process snapshots into the user buffer at dist.
+//Returns the number of entries written, -1 on a bad address
+int
+getprocs(uint64 dst, int max)
+{
+struct proc *p;
+struct pstat ps;  //one entry on the stack, never an array
+int n=0;
+
+for(p=proc; p< &proc[NPROC] && n<max; p++){
+acquire(&wait_lock);
+acquire(&p->lock);
+if(p->state==UNUSED){
+release(&p->lock);
+release(&wait_lock);
+continue;
+}
+ps.pid = p->pid;
+ps.ppid = p->parent? p->parent->pid: 0;
+ps.state = p->state;
+safestrcpy(ps.name, p->name, sizeof(ps.name));
+ps.sz = p->sz;
+ps.maxsz = p->maxsz;
+ps.utime = p->utime;
+ps.stime = p->stime;
+ps.nsched = p->nsched;
+ps.nvcsw = p->nvcsw;
+ps.nivcsw = p->nivcsw;
+ps.nsyscall = p->nsyscall;
+ps.starttick = p->starttick;
+release(&p->lock);
+release(&wait_lock);
+
+if(copyout(myproc()->pagetable, myproc()->sz, dst + n*sizeof(ps), (char*)&ps, sizeof(ps)) < 0)
+  return -1;
+n++;
+
+}
+return n;
+}
+
+
+
+// Fill *s with machine-wide numbers.
+void
+fillsysstat(struct sysstat *s)
+{
+struct proc *p;
+uint used = 0;
+uint idle = 0;
+
+acquire(&tickslock);
+s->ticks = ticks;
+release(&tickslock);
+
+s->ncpu = ncpu_started;
+
+for(p=proc; p< &proc[NPROC]; p++){
+acquire(&p->lock);
+if(p->state != UNUSED)
+  used++;
+release(&p->lock);
+}
+s->nproc = used;
+for(int i =0; i < NCPU; i++)
+  idle += cpus[i].idleticks;
+s->idleticks = idle;
+s->freemem = kfreemem();
 }
