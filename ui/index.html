@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xv6 process accounting</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #ffffff; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --wash: #f1f1f1;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --other: #b4b4b4;
+  --good: #006c10; --bad: #c02a2b;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #191919; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --wash: #242424;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --other: #6a6a6a;
+    --good: #53c556; --bad: #f07f80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size: 20px; margin: 0; font-weight: 650; }
+p { margin: 0; }
+.quiet { color: var(--ink-2); font-size: 13px; }
+code { font-family: var(--mono); font-size: .92em; }
+.num { font-variant-numeric: tabular-nums; }
+
+button, select, input { font: inherit; color: inherit; }
+button { min-height: 34px; padding: 5px 13px; border-radius: 6px; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--axis); white-space: nowrap; }
+button:hover:not(:disabled) { background: var(--wash); }
+button:disabled { opacity: .45; cursor: default; }
+button.main { background: var(--ink); border-color: var(--ink); color: var(--page); font-weight: 600; }
+button.main:hover:not(:disabled) { background: var(--ink); opacity: .86; }
+select, input { min-height: 34px; padding: 4px 8px; border-radius: 6px;
+  border: 1px solid var(--axis); background: var(--surface); }
+:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+
+.page { max-width: 780px; margin: 0 auto; padding: 28px 24px 64px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+header h1 { flex: 1; min-width: 200px; }
+header label { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+#status { color: var(--ink-2); margin-top: 4px; }
+#error { margin-top: 16px; padding: 10px 14px; border-radius: 6px; border: 1px solid var(--bad); }
+[hidden] { display: none !important; }
+
+#loads { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; align-items: center; }
+#loads span { color: var(--ink-2); margin-right: 4px; }
+
+#plot { position: relative; height: 260px; margin-top: 24px; }
+#plot svg { display: block; width: 100%; height: 100%; }
+#plot text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#tip { position: absolute; top: 6px; pointer-events: none; background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 8px 11px; font-size: 13px;
+  min-width: 150px; z-index: 2; }
+#tip div { display: flex; justify-content: space-between; gap: 16px; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; flex: none; }
+
+#now { list-style: none; margin: 16px 0 0; padding: 0; }
+#now li { display: grid; grid-template-columns: minmax(0, 1fr) 120px 110px 64px; align-items: center;
+  gap: 12px; min-height: 46px; border-top: 1px solid var(--grid); }
+#now .n { text-align: right; font-variant-numeric: tabular-nums; }
+#now button { min-height: 30px; padding: 2px 10px; font-size: 14px; justify-self: end; }
+#now .empty { display: block; padding: 12px 0; color: var(--ink-2); }
+
+.more { margin-top: 36px; border-bottom: 1px solid var(--grid); }
+details { border-top: 1px solid var(--grid); }
+summary { padding: 12px 0; cursor: pointer; font-weight: 600; }
+details > div { padding: 2px 0 20px; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th { text-align: left; font-weight: 500; color: var(--ink-2); font-size: 13px; white-space: nowrap;
+  padding: 4px 14px 6px 0; }
+td { padding: 6px 14px 6px 0; border-top: 1px solid var(--grid); white-space: nowrap; }
+th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
+th:last-child, td:last-child { padding-right: 0; }
+
+#tests { list-style: none; margin: 12px 0 0; padding: 0; }
+#tests li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; padding: 8px 0;
+  border-top: 1px solid var(--grid); }
+#tests .result { grid-column: 1; color: var(--ink-2); font-size: 13px; }
+.verdict { font-weight: 600; font-size: 14px; }
+.verdict.pass { color: var(--good); }
+.verdict.fail { color: var(--bad); }
+.foot { display: flex; flex-wrap: wrap; gap: 8px; }
+
+#console { margin: 0 0 10px; height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 13px/1.5 var(--mono); background: var(--wash); border-radius: 6px; padding: 10px 12px; }
+#shell { display: flex; flex-wrap: wrap; gap: 8px; }
+#shell input { flex: 1; min-width: 160px; font-family: var(--mono); font-size: 13px; }
+
+@media (max-width: 520px) {
+  .page { padding: 18px 16px 48px; }
+  #now li { grid-template-columns: minmax(0, 1fr) 76px 62px 58px; gap: 8px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>Xv6 process accounting</h1>
+  <label id="cpubox">CPUs
+    <select id="cpus"><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
+  </label>
+  <button id="power" class="main" disabled>Start Xv6</button>
+</header>
+<p id="status" role="status">Connecting</p>
+<p id="error" role="alert" hidden></p>
+
+<main id="live" hidden>
+  <div id="loads"><span>Start a program:</span></div>
+  <div id="plot"></div>
+  <ul id="now" aria-label="Running programs"></ul>
+
+  <div class="more">
+    <details>
+      <summary>Tests</summary>
+      <div>
+        <div class="foot"><button id="runall">Run all tests</button><button id="copy" hidden>Copy results</button></div>
+        <ul id="tests"></ul>
+      </div>
+    </details>
+    <details>
+      <summary>All measurements</summary>
+      <div class="scroll"><table>
+        <thead><tr><th class="r">PID</th><th>Name</th><th>State</th>
+          <th class="r">User ticks</th><th class="r">Kernel ticks</th><th class="r">Peak memory</th>
+          <th class="r">Gave up CPU</th><th class="r">Lost CPU</th><th class="r">System calls</th></tr></thead>
+        <tbody id="procs"></tbody>
+      </table></div>
+    </details>
+    <details>
+      <summary>Finished programs</summary>
+      <div>
+        <p class="quiet" id="exit-note" style="margin-bottom:8px"></p>
+        <div class="scroll"><table>
+          <thead><tr><th class="r">Record</th><th>Name</th><th class="r">PID</th><th class="r">Lived</th>
+            <th class="r">CPU ticks</th><th class="r">Peak memory</th><th class="r">Exit status</th></tr></thead>
+          <tbody id="exits"></tbody>
+        </table></div>
+      </div>
+    </details>
+    <details id="consolebox">
+      <summary>Console</summary>
+      <div>
+        <pre id="console" tabindex="0" aria-label="Console output"></pre>
+        <form id="shell">
+          <input id="cmd" maxlength="100" autocomplete="off" spellcheck="false" aria-label="Xv6 command" placeholder="Type a command, such as ls">
+          <button>Run</button>
+          <button type="button" id="dump">Kernel counters</button>
+        </form>
+      </div>
+    </details>
+  </div>
+</main>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+const STATES = ["Unused", "Starting", "Sleeping", "Ready", "Running", "Finished"];
+const LOADS = {
+  hog: "Uses as much CPU as it can",
+  sleepy: "Sleeps almost all the time",
+  grower: "Grows to 4 MB, gives it back, repeats",
+  spawner: "Starts a short-lived process again and again",
+  pingpong: "Two processes pass a byte back and forth",
+  caller: "Makes system calls nonstop",
+};
+const SYSTEM = new Set(["init", "sh", "uifeed"]);
+const SPAN = 600;                         // ticks shown in the chart: about one minute
+
+let status = "off", cpus = 0, frames = [], exits = new Map(), text = "";
+let slots = new Map(), seen = new Map(), waiters = [], testing = false, hover = null;
+
+// ---------- formatting ----------
+const key = p => p.pid + ":" + p.start;
+const pct = v => (v >= 99.5 ? "100" : v.toFixed(v < 10 && v > 0 ? 1 : 0)) + "%";
+const bytes = b => b >= 1048576 ? (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + " MB" : Math.round(b / 1024) + " KB";
+const count = n => n.toLocaleString("en-US");
+const secs = t => t < 10 ? "under 1 s" : t < 600 ? (t / 10).toFixed(0) + " s" : Math.floor(t / 600) + " min " + Math.floor(t % 600 / 10) + " s";
+const color = k => slots.has(k) ? `var(--s${slots.get(k) + 1})` : "var(--other)";
+
+function showError(msg) { $("error").textContent = msg || ""; $("error").hidden = !msg; }
+
+async function post(path, body = {}) {
+  const r = await fetch("/api/" + path, { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Xv6-UI": "1" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+}
+const act = async (path, body) => {
+  try { showError(""); await post(path, body); } catch (e) { showError(e.message); }
+};
+
+// ---------- data ----------
+// Each process keeps one color while it is on the chart. Processes that never
+// live for two frames, and Xv6's own, stay gray.
+function track(f) {
+  const now = f.sys.ticks;
+  for (const p of f.procs) {
+    if (SYSTEM.has(p.name)) continue;
+    const k = key(p), s = seen.get(k) || { n: 0 };
+    s.n++; s.last = now; s.name = p.name; s.pid = p.pid;
+    seen.set(k, s);
+    if (s.n === 2 && !slots.has(k)) {
+      const used = new Set(slots.values());
+      let free = [0, 1, 2, 3, 4, 5, 6, 7].find(i => !used.has(i));
+      if (free === undefined) {           // take over from the process that ended longest ago
+        const gone = [...slots.keys()].filter(k => seen.get(k).last < now)
+          .sort((a, b) => seen.get(a).last - seen.get(b).last)[0];
+        if (gone) { free = slots.get(gone); slots.delete(gone); }
+      }
+      if (free !== undefined) slots.set(k, free);
+    }
+  }
+  for (const [k, s] of seen) if (now - s.last > SPAN) { seen.delete(k); slots.delete(k); }
+}
+function addFrame(f) {
+  frames.push(f);
+  while (frames.length && f.sys.ticks - frames[0].sys.ticks > SPAN + 20) frames.shift();
+  track(f);
+}
+const addExits = list => list.forEach(x => exits.set(x.seq, x));
+
+// ---------- drawing ----------
+function drawShell() {
+  const off = status === "off", busy = status === "booting", f = frames.at(-1);
+  const ready = status === "running" && f && !testing;
+  $("live").hidden = off || !f;
+  $("cpubox").hidden = !off;
+  $("power").disabled = busy;
+  $("power").className = off || busy ? "main" : "";
+  $("power").textContent = off ? "Start Xv6" : busy ? "Starting" : "Stop Xv6";
+  $("status").textContent = off ? "Press Start to run Xv6 and see what each program uses."
+    : status === "panic" ? "Xv6 crashed. See the console below."
+    : busy || !f ? "Xv6 is starting"
+    : `CPU ${pct(f.sys.busy10 / 10)} busy, ${bytes(f.sys.freemem)} memory free`;
+  for (const b of document.querySelectorAll("#loads button, #shell button, #cmd, #runall")) b.disabled = !ready;
+}
+
+function cell(v, cls) { return el("td", { className: cls || "", textContent: v }); }
+
+const dot = c => { const d = el("span", { className: "key" }); d.style.background = c; return d; };
+
+function drawNow(f) {
+  const mine = f.procs.filter(p => !SYSTEM.has(p.name) && slots.has(key(p))).sort((a, b) => a.pid - b.pid);
+  const focus = document.activeElement?.dataset?.pid;
+  $("now").replaceChildren(...mine.map(p => {
+    const b = el("button", { textContent: "Stop", disabled: testing });
+    b.dataset.pid = p.pid; b.setAttribute("aria-label", `Stop ${p.name}, PID ${p.pid}`);
+    return el("li", {}, el("span", {}, dot(color(key(p))), p.name),
+      el("span", { className: "n", textContent: pct(p.pct10 / 10) + " CPU" }),
+      el("span", { className: "n", textContent: bytes(p.mem) }), b);
+  }));
+  if (!mine.length) $("now").append(el("li", { className: "empty", textContent: "Nothing is running. Start a program above." }));
+  // Keep keyboard focus on the same Stop button while rows are rebuilt.
+  if (focus) $("now").querySelector(`[data-pid="${focus}"]`)?.focus();
+}
+
+function drawProcs(f) {
+  $("procs").replaceChildren(...[...f.procs].sort((a, b) => a.pid - b.pid).map(p =>
+    el("tr", {}, cell(p.pid, "r"), cell(p.name), cell(STATES[p.state] || p.state), cell(count(p.utime), "r"),
+      cell(count(p.stime), "r"), cell(bytes(p.peak), "r"), cell(count(p.nvcsw), "r"),
+      cell(count(p.nivcsw), "r"), cell(count(p.nsyscall), "r"))));
+}
+
+function drawExits() {
+  const all = [...exits.values()].sort((a, b) => b.seq - a.seq);
+  const lost = all.length ? all[0].seq - all.length : 0;
+  $("exit-note").textContent = !all.length
+    ? "The kernel writes one record when a process ends."
+    : `${count(all[0].seq)} processes have ended. ` + (lost > 0
+      ? `${count(lost)} of those records were overwritten before they were read.`
+      : "Every one of them was recorded.");
+  $("exits").replaceChildren(...(all.length ? all.slice(0, 9).map(x =>
+    el("tr", {}, cell(x.seq, "r"), cell(x.name), cell(x.pid, "r"), cell(secs(x.end - x.start), "r"),
+      cell(count(x.utime + x.stime), "r"), cell(bytes(x.peak), "r"), cell(x.xstate, "r")))
+    : [el("tr", {}, el("td", { colSpan: 7, className: "empty", textContent: "None yet. Start spawner to see some." }))]));
+}
+
+const svg = (tag, attrs, body) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (body !== undefined) e.textContent = body;
+  return e;
+};
+
+function series() {
+  const ids = [...slots.keys()].sort((a, b) => slots.get(a) - slots.get(b));
+  const value = p => p.pct10 / 1000;
+  const pts = frames.map(f => {
+    const m = new Map(); let other = 0;
+    for (const p of f.procs) { const k = key(p); slots.has(k) ? m.set(k, value(p)) : other += value(p); }
+    return { t: f.sys.ticks, m, other };
+  });
+  return { ids: ids.filter(k => pts.some(p => p.m.has(k))), pts };
+}
+
+function drawPlot() {
+  const box = $("plot"), W = box.clientWidth, H = box.clientHeight;
+  if (!W || !frames.length) return;
+  const { ids, pts } = series(), L = 58, R = 10, T = 18, B = 26;
+  const max = frames.at(-1).sys.ncpu, t1 = pts.at(-1).t;
+  const x = t => W - R - (t1 - t) / SPAN * (W - L - R), y = v => T + (1 - Math.min(v, max) / max) * (H - T - B);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": "CPU used by each program over the last minute. The list below has the current numbers." });
+  for (let v = 0; v <= max; v++) {
+    root.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)" }));
+    root.append(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, v ? `${v} CPU${v > 1 ? "s" : ""}` : "0"));
+  }
+  for (const s of W < 480 ? [60, 30, 0] : [60, 45, 30, 15, 0])
+    root.append(svg("text", { x: x(t1 - s * 10), y: H - 6, "text-anchor": s ? (s === 60 ? "start" : "middle") : "end" },
+      s ? `${s} s ago` : "now"));
+  // Stacked areas: the empty space above them is unused capacity.
+  const shown = pts.filter(p => t1 - p.t <= SPAN), base = shown.map(() => 0);
+  for (const k of [null, ...ids]) {
+    const lo = base.slice();
+    shown.forEach((p, i) => base[i] += k === null ? p.other : p.m.get(k) || 0);
+    if (shown.length < 2) continue;
+    const up = shown.map((p, i) => `${x(p.t).toFixed(1)},${y(base[i]).toFixed(1)}`);
+    const down = shown.map((p, i) => `${x(p.t).toFixed(1)},${y(lo[i]).toFixed(1)}`).reverse();
+    root.append(svg("path", { d: `M${up.join("L")}L${down.join("L")}Z`, fill: k ? color(k) : "var(--other)",
+      stroke: "var(--surface)", "stroke-width": 1, "stroke-linejoin": "round" }));
+  }
+  const keep = box.querySelector("#tip");
+  box.replaceChildren(root);
+  if (hover !== null && shown.length > 1) {
+    const i = shown.reduce((b, p, j) => Math.abs(x(p.t) - hover) < Math.abs(x(shown[b].t) - hover) ? j : b, 0);
+    const p = shown[i], px = x(p.t);
+    root.append(svg("line", { x1: px, x2: px, y1: T, y2: H - B, stroke: "var(--ink-2)" }));
+    const tip = keep || el("div", { id: "tip" });
+    const line = (c, name, v) => el("div", {}, el("span", {}, dot(c), name), el("b", { className: "num", textContent: pct(v * 100) }));
+    tip.replaceChildren(el("div", { className: "quiet", textContent: t1 - p.t < 3 ? "Now" : `${((t1 - p.t) / 10).toFixed(0)} s ago` }),
+      ...ids.filter(k => p.m.has(k)).reverse().map(k => line(color(k), label(k), p.m.get(k))), line("var(--other)", "Xv6 and others", p.other));
+    box.append(tip);
+    tip.style.left = Math.max(0, px > W / 2 ? px - tip.offsetWidth - 12 : px + 12) + "px";
+  }
+}
+const label = k => { const s = seen.get(k); return s ? `${s.name} (${s.pid})` : k; };
+
+function drawConsole() {
+  const c = $("console"), stick = c.scrollTop + c.clientHeight >= c.scrollHeight - 30;
+  c.textContent = text;
+  if (stick) c.scrollTop = c.scrollHeight;
+}
+
+let queued = false;
+function draw() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    drawShell();
+    const f = frames.at(-1);
+    if (f && status !== "off") { drawNow(f); drawProcs(f); drawExits(); drawPlot(); }
+  });
+}
+
+// ---------- tests ----------
+const sleepUntil = (check, ticks, what) => new Promise((ok, no) => {
+  const start = frames.at(-1)?.sys.ticks ?? 0;
+  const w = f => {
+    if (!f) return no(new Error("Xv6 stopped")), true;
+    let r; try { r = check(f); } catch (e) { return no(e), true; }
+    if (r) return ok(r), true;
+    if (f.sys.ticks - start > ticks) return no(new Error(what)), true;
+  };
+  waiters.push(w);
+});
+const named = (f, n) => f.procs.filter(p => p.name === n && p.state !== 1);
+async function quiet() {
+  for (let i = 0; i < 4; i++) {
+    const p = frames.at(-1).procs.filter(p => p.pid > 2 && p.name !== "uifeed");
+    if (!p.length) return;
+    await post("kill", { pids: p.slice(0, 12).map(p => p.pid) });
+    const t = frames.at(-1).sys.ticks;
+    await sleepUntil(f => f.sys.ticks - t >= 12, 80, "Xv6 did not respond");
+  }
+  if (frames.at(-1).procs.some(p => p.pid > 2 && p.name !== "uifeed")) throw new Error("some workloads did not stop");
+}
+// Start n copies, let them settle, then return their change over `ticks`.
+async function measure(name, n, ticks) {
+  for (let left = n; left > 0; left -= 4) await post("launch", { name, count: Math.min(4, left) });
+  const want = name === "pingpong" ? 2 * n : n;
+  await sleepUntil(f => named(f, name).length >= want, 100, `${name} did not start`);
+  const t0 = frames.at(-1).sys.ticks;
+  const a = await sleepUntil(f => f.sys.ticks - t0 >= 8 && f, 60, "no data");
+  const b = await sleepUntil(f => f.sys.ticks - a.sys.ticks >= ticks && f, ticks + 60, "no data");
+  return named(a, name).map(p => {
+    const q = b.procs.find(q => key(q) === key(p));
+    if (!q) throw new Error(`${name} ended early`);
+    const d = { dt: b.sys.ticks - a.sys.ticks, q };
+    for (const c of ["utime", "stime", "nvcsw", "nivcsw", "nsyscall"]) d[c] = q[c] - p[c];
+    d.cpu = 100 * (d.utime + d.stime) / d.dt;
+    return d;
+  });
+}
+const list = a => a.map(d => pct(d.cpu)).join(", ");
+const TESTS = [
+  { name: "A busy program uses a full CPU", want: "90% or more", async run() {
+    const [d] = await measure("hog", 1, 40);
+    return [d.cpu >= 90, pct(d.cpu)];
+  } },
+  { name: "Too many busy programs share the CPUs", want: () => `${cpus + 1} programs near ${pct(100 * cpus / (cpus + 1))} each, within 15 points`, async run() {
+    const r = await measure("hog", cpus + 1, 120), fair = 100 * cpus / (cpus + 1);
+    return [r.length === cpus + 1 && r.every(d => Math.abs(d.cpu - fair) <= 15), list(r)];
+  } },
+  { name: "A sleeping program uses almost no CPU", want: "under 5%, and it gives up the CPU by itself", async run() {
+    const [d] = await measure("sleepy", 1, 40);
+    return [d.cpu < 5 && d.nvcsw > d.nivcsw, `${pct(d.cpu)}, gave up the CPU ${d.nvcsw} times`];
+  } },
+  { name: "Peak memory stays after memory is freed", want: "peak 4 MB or more while using under 1 MB", async run() {
+    await post("launch", { name: "grower", count: 1 });
+    const p = await sleepUntil(f => named(f, "grower").find(p => p.peak >= 4194304 && p.mem < 1048576), 250, "memory was never freed");
+    return [true, `using ${bytes(p.mem)}, peak ${bytes(p.peak)}`];
+  } },
+  { name: "Every short-lived process is accounted for", want: "140 processes, all recorded or reported as lost", async run() {
+    const from = Math.max(0, ...exits.keys());
+    await post("command", { text: "exittest" });
+    const parent = await sleepUntil(() => [...exits.values()].find(x => x.seq > from && x.name === "exittest" && x.ppid === 2), 200, "exittest did not finish");
+    let got = 0, lost = 0;
+    for (let s = from + 1; s < parent.seq; s++) {
+      const x = exits.get(s);
+      if (!x) lost++; else if (x.name === "exittest" && x.ppid === parent.pid) got++;
+    }
+    return [got + lost === 140, `${got} recorded, ${lost} reported as lost`];
+  } },
+  { name: "Waiting and losing the CPU are counted apart", want: "pingpong gives up the CPU far more often than it loses it", async run() {
+    const r = await measure("pingpong", 1, 40);
+    const v = r.reduce((s, d) => s + d.nvcsw, 0), i = r.reduce((s, d) => s + d.nivcsw, 0);
+    return [v > 20 && v > 10 * i, `gave up ${v} times, lost ${i} times`];
+  } },
+  { name: "System calls are counted", want: "over 10,000 calls, with time spent in the kernel", async run() {
+    const [d] = await measure("caller", 1, 40);
+    return [d.nsyscall > 10000 && d.stime > 0, `${count(d.nsyscall)} calls, ${d.stime} kernel ticks and ${d.utime} user ticks`];
+  } },
+  { name: "Bad arguments are refused", want: "5 wrong calls, all return -1", async run() {
+    const from = text.length;
+    consoleMark = from;
+    await post("command", { text: "pstest" });
+    const n = await sleepUntil(() => {
+      const t = text.slice(consoleMark);
+      return /sysstat\(0\)\s+= \S+/.test(t) && (t.match(/\)\s+= -1\b/g) || []).length + 1;
+    }, 150, "pstest did not finish");
+    return [n - 1 === 5, `${n - 1} of 5 returned -1`];
+  } },
+];
+let consoleMark = 0;
+const want = t => typeof t.want === "function" ? t.want() : t.want;
+
+function drawTests() {
+  $("tests").replaceChildren(...TESTS.map(t => {
+    const [cls, word] = { pass: ["pass", "✓ Passed"], fail: ["fail", "✕ Failed"], run: ["", "Running"] }[t.state] || ["", ""];
+    const li = el("li", {}, el("span", {}, t.name), el("span", { className: "verdict " + cls, textContent: word }));
+    if (t.got) li.append(el("span", { className: "result", textContent: `${t.got}. Expected ${want(t)}.` }));
+    return li;
+  }));
+  $("copy").hidden = !TESTS.some(t => t.got);
+  drawShell();
+}
+async function runTests(which) {
+  testing = true; showError("");
+  which.forEach(t => { t.state = ""; t.got = ""; });
+  for (const t of which) {
+    t.state = "run"; drawTests();
+    try {
+      await quiet();
+      const [ok, got] = await t.run();
+      t.state = ok ? "pass" : "fail"; t.got = got;
+    } catch (e) { t.state = "fail"; t.got = e.message; }
+    drawTests();
+    if (status !== "running") break;
+  }
+  try { await quiet(); } catch { /* shown by the next test run */ }
+  testing = false; drawTests(); draw();
+}
+$("runall").onclick = () => runTests(TESTS);
+$("copy").onclick = async () => {
+  const md = `Results on ${cpus} CPU${cpus > 1 ? "s" : ""}\n\n| Test | Expected | Measured | Result |\n|---|---|---|---|\n`
+    + TESTS.filter(t => t.got).map(t => `| ${t.name} | ${want(t)} | ${t.got} | ${t.state === "pass" ? "Passed" : "Failed"} |`).join("\n") + "\n";
+  try { await navigator.clipboard.writeText(md); $("copy").textContent = "Copied"; }
+  catch { $("copy").textContent = "Could not copy"; }
+  setTimeout(() => $("copy").textContent = "Copy results", 1600);
+};
+
+// ---------- controls ----------
+$("loads").append(...Object.entries(LOADS).map(([n, d]) => {
+  const b = el("button", { textContent: n, title: d });
+  b.dataset.load = n;
+  return b;
+}));
+$("loads").onclick = e => { const n = e.target.dataset.load; if (n) act("launch", { name: n }); };
+$("now").onclick = e => { const p = e.target.dataset.pid; if (p) act("kill", { pids: [+p] }); };
+$("power").onclick = () =>
+  status === "off" ? act("start", { cpus: +$("cpus").value }) : act("stop");
+$("dump").onclick = () => act("procdump");
+$("shell").onsubmit = e => { e.preventDefault(); const v = $("cmd").value.trim(); if (v) { act("command", { text: v }); $("cmd").value = ""; } };
+$("consolebox").ontoggle = () => { $("console").scrollTop = $("console").scrollHeight; };
+$("plot").onpointermove = e => { hover = e.clientX - $("plot").getBoundingClientRect().left; drawPlot(); };
+$("plot").onpointerleave = () => { hover = null; drawPlot(); };
+addEventListener("resize", draw);
+
+// ---------- live connection ----------
+const runWaiters = f => { const w = waiters; waiters = []; waiters.push(...w.filter(fn => !fn(f))); };
+const events = new EventSource("/events");
+events.onmessage = e => {
+  const m = JSON.parse(e.data);
+  if (m.type === "hello") {
+    ({ status, cpus, text } = m);
+    frames = []; exits = new Map(); slots = new Map(); seen = new Map(); consoleMark = 0;
+    runWaiters(null);
+    m.frames.forEach(addFrame); addExits(m.exits);
+    if (status === "booting") TESTS.forEach(t => { t.state = ""; t.got = ""; });
+    showError(m.error); drawTests(); drawConsole();
+  } else if (m.type === "status") {
+    ({ status } = m);
+    if (m.error) showError(m.error);
+    if (status !== "running") runWaiters(null);
+    drawTests();
+  } else if (m.type === "text") {
+    text += m.text;
+    const cut = text.length - 20000;
+    if (cut > 0) { text = text.slice(cut); consoleMark = Math.max(0, consoleMark - cut); }
+    drawConsole();
+  } else if (m.type === "frame") {
+    addExits(m.exits);
+    if (m.frame) { addFrame(m.frame); runWaiters(m.frame); }
+  }
+  draw();
+};
+events.onerror = () => { $("status").textContent = "Lost the connection to the server. Is ui/server.py running?"; };
+drawTests();
+</script>
+</body>
+</html>
