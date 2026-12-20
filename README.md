@@ -64,7 +64,7 @@ The contract between the kernel half and the user half is
 | `kernel/proc.c` (exit path) | Exit-log ring buffer, `getacct` | Member 3 |
 | `user/acctlib.c` (sampler), `user/acct_mock.c` | Sampler engine, mock provider | Member 4 |
 | `user/acctlib.c` (history), `user/acctlib.h` | History, aggregates, sort, filter | Member 5 |
-| `user/acct.c`, `user/accd.c` | Commands, collector, log file | Member 6 |
+| `user/acct.c`, `user/accd.c`, `user/acctlog.h` | Commands, collector, log file | Member 6 |
 | `user/cpuhog.c` ... `user/syscaller.c`, `docs/`, CI | Workloads, tests, docs | Member 7 |
 | `user/pstest.c` | `getprocs` smoke test | Member 2 |
 | `user/acctdump.c` | Exit-log dump test | Member 3 |
@@ -96,16 +96,23 @@ Press **Ctrl-P** at the console to run `procdump()` (it will show the new counte
 > `sleep(n)`; kernel `exit`/`fork`/`wait` are `kexit`/`kfork`/`kwait`. The
 > syscall numbers 23-25 come right after the upstream `SYS_sync` (22).
 
-## Commands (planned)
+## Commands
 
 ```
 acct top    [-s cpu|mem|pid|name|ctx|time] [-n N] [-i TICKS] [-c COUNT] [-f NAME_OR_PID]
 acct report [-n N] [-i TICKS] [-c COUNT]
-acct hist   PID
+acct hist   PID [-c COUNT] [-i TICKS]
 acct log    [-n N]
 acct sys
-accd        [-i TICKS] &        # background collector writing /acct.log
+accd        [-i TICKS] &        # silent background collector: /acct.log* rotation
 ```
+
+`accd` writes up to 20 fixed-size frames per file across three rotating files
+(`/acct.log`, `/acct.log.1`, `/acct.log.2`), keeping at least 40 frames. When a
+log is present, `acct report` and `acct hist` replay it (and `acct report` adds
+the kernel exit records); with no usable log, `acct report` and `acct hist`
+sample live. For live `acct top`/`acct report`, `-i` defaults to 10 ticks and
+`-c` to 5; `acct hist` defaults to 10 samples 5 ticks apart.
 
 ## Work packages
 
@@ -138,7 +145,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the Git workflow.
   between two ticks is not charged.
 - `getprocs` snapshots each process atomically, not the whole table at once.
 - History is bounded (`HIST` samples × `MAXTRACK` processes).
-- `/acct.log` is wiped whenever `fs.img` is rebuilt.
+- The rotating log files (`/acct.log*`) are wiped whenever `fs.img` is rebuilt.
 
 ## License
 

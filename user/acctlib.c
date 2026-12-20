@@ -494,16 +494,39 @@ fmt_pct10(uint v)
 }
 
 // printf has no width specifiers: pad by hand.
+// Prints exactly max(width, strlen(s)) characters: right=1 pads on the
+// left (numbers), right=0 pads on the right (names).
 void
 print_padded(const char *s, int width, int right)
 {
-  // TODO(member 6)
-  printf("%s ", s);
+  int len = (int)strlen(s);
+  int pad = width - len;
+
+  if(pad < 0)
+    pad = 0;
+  if(right)
+    while(pad-- > 0)
+      printf(" ");
+  printf("%s", s);
+  if(!right)
+    while(pad-- > 0)
+      printf(" ");
 }
 
 void
 print_uint_padded(uint v, int width)
 {
-  // TODO(member 6)
-  printf("%d ", v);
+  char digits[12];
+  int n = 0;
+  int pad;
+
+  do {
+    digits[n++] = '0' + (char)(v % 10);
+    v /= 10;
+  } while(v > 0);
+  pad = width - n;
+  while(pad-- > 0)
+    printf(" ");
+  while(n > 0)
+    printf("%c", digits[--n]);
 }
