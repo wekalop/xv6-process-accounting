@@ -137,6 +137,11 @@ $U/_accd: $U/accd.o $(ACCTLIB) $(ULIB) $U/user.ld
 	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $U/accd.o $(ACCTLIB) $(ULIB)
 	$(OBJDUMP) -S $@ > $U/accd.asm
 
+# Feed for the dashboard in ui/
+$U/_uifeed: $U/uifeed.o $(ACCTLIB) $(ULIB) $U/user.ld
+	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $U/uifeed.o $(ACCTLIB) $(ULIB)
+	$(OBJDUMP) -S $@ > $U/uifeed.asm
+
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
 
@@ -179,6 +184,8 @@ UPROGS=\
 	$U/_syscaller\
 	$U/_accttest\
 	$U/_exittest\
+	$U/_uifeed\
+	$U/_uiload\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
