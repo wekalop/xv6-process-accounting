@@ -4,6 +4,7 @@
 #include "kernel/types.h"
 #include "user/user.h"
 
+// Starts a child that runs accttest again with one job name (hog, sleep, ...).
 static void
 rename_and_run(char *mode)
 {
@@ -16,6 +17,9 @@ rename_and_run(char *mode)
   }
 }
 
+// With no argument: starts one child per job, then waits about 30 seconds.
+// With a job name: does that job for about 28 seconds, so its counters
+// can be checked with Ctrl-P.
 int
 main(int argc, char *argv[])
 {

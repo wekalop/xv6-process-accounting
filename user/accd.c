@@ -43,6 +43,8 @@ open_logfile(int i)
   return fd;
 }
 
+// Copies the latest sample of every live process into `frame`, the
+// record that is written to the log file.
 static void
 fill_frame(void)
 {
@@ -83,6 +85,8 @@ fill_frame(void)
   frame.nents = n;
 }
 
+// accd [-i TICKS]: samples every INTERVAL ticks, forever, and appends each
+// sample to the rotating log files. Prints nothing.
 int
 main(int argc, char **argv)
 {

@@ -4,6 +4,8 @@
 
 static struct acctrec recs[32];
 
+// Prints every exit record still in the kernel's log, and warns about
+// records that were overwritten.
 int
 main(int argc, char **argv)
 {

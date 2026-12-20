@@ -42,6 +42,7 @@ static uint late_cpu(uint t)   { return t < 55 ? 0 : (t <= 60 ? t - 55 : 5 + (t 
 static uint blip_cpu(uint t)   { return t >= 67 ? 5 : 0; }
 static uint lost_cpu(uint t)   { return t >= 75 ? 2 : 0; }
 
+// Total CPU ticks all the fake processes have used by tick t.
 static uint
 total_cpu(uint t)
 {
@@ -49,6 +50,7 @@ total_cpu(uint t)
          blip_cpu(t) + lost_cpu(t);
 }
 
+// Returns 1 if fake process number idx is alive at tick t.
 static int
 visible(int idx, uint t)      // is process idx present in getprocs() at t?
 {
@@ -61,6 +63,7 @@ visible(int idx, uint t)      // is process idx present in getprocs() at t?
   return 0;                         // blip and lost never appear
 }
 
+// Fills one fake process entry with made-up but consistent counters.
 static void
 put(struct pstat *p, int pid, int state, char *name, uint64 sz,
     uint cpu, uint start)
@@ -81,6 +84,8 @@ put(struct pstat *p, int pid, int state, char *name, uint64 sz,
   p->starttick = start;
 }
 
+// Fake sysstat(): moves the clock 10 ticks forward, then returns the
+// machine totals for that moment.
 int
 mock_sysstat(struct sysstat *st)
 {
@@ -101,6 +106,7 @@ mock_sysstat(struct sysstat *st)
   return 0;
 }
 
+// Fake getprocs(): lists the fake processes alive at the current tick.
 int
 mock_getprocs(struct pstat *dst, int max)
 {
@@ -136,6 +142,8 @@ static const struct acctrec script[] = {
 };
 #define NSCRIPT (sizeof(script) / sizeof(script[0]))
 
+// Fake getacct(): returns the scripted exit records that have happened
+// by now and are newer than `since`.
 int
 mock_getacct(struct acctrec *dst, int max, uint since)
 {

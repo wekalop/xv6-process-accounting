@@ -861,6 +861,8 @@ s->idleticks = idle;
 s->freemem = kfreemem();
 }
 
+// Called when a process ends: saves its exit record (its "receipt") in
+// the kernel's log, which keeps the newest 128.
 void
 acct_exit(struct proc *p, uint endtick)
 {
@@ -892,6 +894,8 @@ acct_exit(struct proc *p, uint endtick)
   release(&acctlog.lock);
 }
 
+// Copies exit records newer than `since` to the user program at dst,
+// oldest first. Returns how many were copied, or -1 on a bad argument.
 int
 getacct(uint64 dst, int max, uint since)
 {

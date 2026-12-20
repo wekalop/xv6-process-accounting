@@ -85,6 +85,7 @@ kalloc(void)
 
 
 
+// Returns how many bytes of memory are free, by counting the free pages.
 uint64
 kfreemem(void){
 struct run *r;

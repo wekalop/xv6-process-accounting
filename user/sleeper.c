@@ -1,13 +1,15 @@
-// sleeper: test workload (playbook Phase 7). Owner: member 7.
+// sleeper: sleeps almost all the time. Owner: member 7.
 //
-// Loops on pause(). Expect ~0% CPU and many voluntary switches (nvcsw).
+// Expect ~0% CPU and a growing nvcsw: every pause() gives up the CPU
+// voluntarily. Runs until killed.
 
 #include "kernel/types.h"
 #include "user/user.h"
 
+// Sleeps one tick at a time, forever.
 int
 main(int argc, char **argv)
 {
-  // TODO(member 7): implement the workload.
-  exit(0);
+  for(;;)
+    pause(1);   // sleep for one clock tick (about 0.1 s)
 }
