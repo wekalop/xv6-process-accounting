@@ -66,6 +66,7 @@ static uint hist_ticks[ACCTLOG_FILES * ACCTLOG_FRAMES];
 static ushort hist_vals[ACCTLOG_FILES * ACCTLOG_FRAMES];
 static int hist_n;
 
+// Prints how to use acct, then exits with an error.
 static void
 usage(void)
 {
@@ -95,6 +96,7 @@ parse_uint(const char *s, uint *out)
   return 0;
 }
 
+// Turns a process state number into a short word, such as RUN or SLEEP.
 static char *
 state_name(int state)
 {
@@ -108,6 +110,7 @@ state_name(int state)
   }
 }
 
+// State word for a report row: EXIT if the process has ended.
 static char *
 row_state(struct reprow *r)
 {
@@ -116,6 +119,7 @@ row_state(struct reprow *r)
   return state_name(r->state);
 }
 
+// Like print_uint_padded(), but also handles negative numbers.
 static void
 print_int_padded(int v, int width)
 {
@@ -135,6 +139,8 @@ print_pct(uint v)
   printf(".%d", (int)(v % 10));
 }
 
+// How busy the whole machine is, in tenths of a percent. Uses the
+// sampler's value, or the time since boot when there is only one sample.
 static uint
 machine_busy10(struct acctsys *s)
 {
@@ -153,6 +159,8 @@ machine_busy10(struct acctsys *s)
 
 // ======================= acct sys =======================
 
+// acct sys: prints machine-wide numbers (ticks, CPUs, processes,
+// CPU busy and free memory).
 static int
 cmd_sys(int argc, char **argv)
 {
@@ -188,6 +196,7 @@ cmd_sys(int argc, char **argv)
 
 // ======================= acct log =======================
 
+// Prints the column titles for acct log.
 static void
 print_log_header(void)
 {
@@ -205,6 +214,8 @@ print_log_header(void)
   print_padded("XSTATE", 7, 1); printf("\n");
 }
 
+// acct log [-n N]: prints the exit records of processes that ended, and
+// warns when some were overwritten before they could be read.
 static int
 cmd_log(int argc, char **argv)
 {
@@ -274,6 +285,7 @@ cmd_log(int argc, char **argv)
 
 // ======================= acct top =======================
 
+// Prints the column titles for acct top.
 static void
 print_top_header(void)
 {
@@ -288,6 +300,7 @@ print_top_header(void)
   print_padded("CTXSW", 7, 1); printf("\n");
 }
 
+// Prints one process as a row of acct top.
 static void
 print_top_row(struct hslot *s)
 {
@@ -304,6 +317,8 @@ print_top_row(struct hslot *s)
   print_uint_padded(s->nvcsw + s->nivcsw, 7); printf("\n");
 }
 
+// acct top: takes COUNT samples, INTERVAL ticks apart. After each one,
+// prints the top N live processes sorted by the chosen key.
 static int
 cmd_top(int argc, char **argv)
 {
@@ -375,6 +390,7 @@ cmd_top(int argc, char **argv)
 
 // ======================= log replay =======================
 
+// Finds the report row of a process (PID plus start tick), or returns 0.
 static struct reprow *
 row_find(int pid, uint starttick)
 {
@@ -384,6 +400,7 @@ row_find(int pid, uint starttick)
   return 0;
 }
 
+// Adds an empty report row for a new process. Returns 0 if the table is full.
 static struct reprow *
 row_add(int pid, uint starttick, uint tick)
 {
@@ -400,6 +417,8 @@ row_add(int pid, uint starttick, uint tick)
   return r;
 }
 
+// Adds one frame read from accd's log file to the report rows and the
+// machine totals.
 static void
 process_frame(void)
 {
@@ -516,6 +535,8 @@ lifetime_pct10(uint cpu, uint start, uint end)
   return v > 1000 ? 1000 : (uint)v;
 }
 
+// Copies every process the sampler tracked into the report rows.
+// Used by a live report, when there is no log file.
 static void
 fill_rows_from_slots(void)
 {
@@ -558,6 +579,7 @@ fill_rows_from_slots(void)
   }
 }
 
+// Adds one exit record to the report rows and marks the process as ended.
 static void
 merge_exit(struct acctrec *rec)
 {
@@ -607,12 +629,16 @@ load_exits(void)
 
 // ======================= report =======================
 
+// Average CPU% (in tenths) of a report row over its samples.
 static uint
 row_avg(struct reprow *r)
 {
   return r->samples ? r->pct10_sum / r->samples : r->pct10_last;
 }
 
+// Sort helper: returns 1 if row a goes before row b. Keys: 0 = CPU time,
+// 1 = highest CPU%, 2 = peak memory, 3 = average CPU%, 5 = last seen.
+// Ties go to the lower PID.
 static int
 row_before(int a, int b, int key)
 {
@@ -637,6 +663,7 @@ row_before(int a, int b, int key)
   return rows[a].pid < rows[b].pid;
 }
 
+// Sorts the report rows into order[] by the given key, biggest first.
 static void
 sort_rows(int key)
 {
@@ -654,6 +681,7 @@ sort_rows(int key)
   }
 }
 
+// Prints the column titles of the report's CPU table.
 static void
 print_report_cpu_header(void)
 {
@@ -669,6 +697,7 @@ print_report_cpu_header(void)
   print_padded("CTXSW", 7, 1); printf("\n");
 }
 
+// Prints one process as a row of the report's CPU table.
 static void
 print_report_row(struct reprow *r)
 {
@@ -684,6 +713,7 @@ print_report_row(struct reprow *r)
   print_uint_padded(r->nvcsw + r->nivcsw, 7); printf("\n");
 }
 
+// Prints the column titles of the report's memory table.
 static void
 print_report_mem_header(void)
 {
@@ -693,6 +723,7 @@ print_report_mem_header(void)
   print_padded("PEAK", 9, 1); printf("\n");
 }
 
+// Prints one process as a row of the report's memory table.
 static void
 print_report_mem_row(struct reprow *r)
 {
@@ -702,6 +733,8 @@ print_report_mem_row(struct reprow *r)
   print_uint_padded((uint)(r->mem_peak / 1024), 9); printf("\n");
 }
 
+// Prints the whole report: machine summary, top CPU users, top memory
+// users, how many processes are in each state, and the ones that ended.
 static void
 print_report(int fromlog, int samples, uint topn)
 {
@@ -764,6 +797,8 @@ print_report(int fromlog, int samples, uint topn)
   }
 }
 
+// acct report: summarizes a whole session. Uses accd's log file if there
+// is one; otherwise takes COUNT live samples first.
 static int
 cmd_report(int argc, char **argv)
 {
@@ -831,6 +866,7 @@ cmd_report(int argc, char **argv)
 
 // ======================= acct hist =======================
 
+// Sorts the collected history points by tick, oldest first.
 static void
 sort_hist(void)
 {
@@ -849,6 +885,8 @@ sort_hist(void)
   }
 }
 
+// Prints a process's CPU% history as a one-line bar chart, followed by
+// the lowest, highest and average values.
 static void
 print_hist(int pid, const char *name, ushort *vals, int n)
 {
@@ -886,6 +924,7 @@ print_hist(int pid, const char *name, ushort *vals, int n)
   printf("%%\n");
 }
 
+// Returns the name of a PID from its newest report row, or "?".
 static char *
 hist_name(int pid)
 {
@@ -897,6 +936,8 @@ hist_name(int pid)
   return best ? best->name : "?";
 }
 
+// acct hist PID: shows that process's CPU% over time. Uses accd's log
+// file if there is one; otherwise takes COUNT live samples first.
 static int
 cmd_hist(int argc, char **argv)
 {
@@ -980,6 +1021,7 @@ cmd_hist(int argc, char **argv)
 
 // ======================= main =======================
 
+// Runs the subcommand named in argv[1]: top, report, hist, log or sys.
 int
 main(int argc, char **argv)
 {

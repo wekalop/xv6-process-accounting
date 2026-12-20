@@ -3,6 +3,8 @@
 #include "kernel/types.h"
 #include "user/user.h"
 
+// Starts 140 short-lived children in batches of 20: more than the 128
+// records the exit log holds, so some records get overwritten.
 int
 main(int argc, char **argv)
 {

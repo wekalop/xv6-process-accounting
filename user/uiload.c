@@ -16,6 +16,7 @@
 #define STEP   (256 * 1024)
 #define NSTEPS 16
 
+// Counts forever: uses all the CPU it is given.
 static void
 hog(void)
 {
@@ -24,6 +25,7 @@ hog(void)
     x = x + 1;
 }
 
+// Grows to 4 MB in steps, holds it, gives it back, and repeats.
 static void
 grower(void)
 {
@@ -39,6 +41,7 @@ grower(void)
   }
 }
 
+// Starts a child that ends at once, then waits 5 ticks, forever.
 static void
 spawner(void)
 {
@@ -52,6 +55,7 @@ spawner(void)
   }
 }
 
+// Two processes pass one byte back and forth through two pipes.
 static void
 pingpong(void)
 {
@@ -75,6 +79,7 @@ pingpong(void)
   exit(0);
 }
 
+// Runs the workload named by argv[0], the name it was started as.
 int
 main(int argc, char **argv)
 {

@@ -36,6 +36,7 @@ SYS_FIELDS = ("ticks", "ncpu", "nproc", "freemem", "idleticks", "busy10", "dropp
 FEED_LINE = re.compile(r"~([SPXE],[^~*\r\n]*)\*([0-9A-F]{2})\r?\n")
 
 
+# Finds qemu-system-riscv64: the QEMU variable, PATH, then usual install folders.
 def find_qemu():
     name = "qemu-system-riscv64"
     for c in (os.environ.get("QEMU"), shutil.which(name), r"L:\qemu\%s.exe" % name,
@@ -48,6 +49,7 @@ def find_qemu():
 class FeedParser:
     """Splits the console stream into accounting frames and plain text."""
 
+    # on_frame gets each complete sample; on_text gets everything else.
     def __init__(self, on_frame, on_text):
         self.on_frame, self.on_text = on_frame, on_text
         self.buf = ""
@@ -55,6 +57,7 @@ class FeedParser:
         self.procs, self.exits = [], []
         self.bad = 0
 
+    # Takes new console output; sends out complete samples and plain text.
     def feed(self, text):
         self.buf += text
         while True:
@@ -75,10 +78,12 @@ class FeedParser:
         self._text(self.buf[:i])
         self.buf = self.buf[i:]
 
+    # Passes plain console text on, if there is any.
     def _text(self, s):
         if s:
             self.on_text(s)
 
+    # Reads one checked feed line (S, P, X or E) into the sample being built.
     def _line(self, body):
         kind, *v = body.split(",")
         try:
@@ -107,6 +112,7 @@ class FeedParser:
 class Machine:
     """One Xv6 virtual machine and everything learned from it."""
 
+    # qemu is the path to QEMU, or None if it was not found.
     def __init__(self, qemu):
         self.qemu = qemu
         self.lock = threading.RLock()
@@ -115,6 +121,7 @@ class Machine:
         self.generation = 0
         self.reset("off")
 
+    # Forgets everything from the last run and sets a new status.
     def reset(self, status, cpus=0):
         self.status, self.cpus, self.error = status, cpus, ""
         self.frames = deque(maxlen=240)
@@ -129,6 +136,7 @@ class Machine:
                 "frames": list(self.frames), "exits": list(self.exits.values()),
                 "text": self.text, "workloads": WORKLOADS}
 
+    # Gives a new page its own message queue, starting with a snapshot.
     def subscribe(self):
         q = queue.Queue(maxsize=500)
         with self.lock:
@@ -136,6 +144,7 @@ class Machine:
             self.clients.add(q)
         return q
 
+    # Sends a message to every open page; drops pages that stopped reading.
     def publish(self, msg):
         for q in list(self.clients):
             try:
@@ -143,6 +152,7 @@ class Machine:
             except queue.Full:
                 self.clients.discard(q)
 
+    # Changes the status (off, booting, running or panic) and tells every page.
     def set_status(self, status, error=""):
         self.status, self.error = status, error
         self.publish({"type": "status", "status": status, "cpus": self.cpus, "error": error})
@@ -189,6 +199,7 @@ class Machine:
             threading.Thread(target=self._reader, daemon=True,
                              args=(self.sock, self.generation, interval)).start()
 
+    # Stops QEMU and deletes the temporary disk copy.
     def stop(self):
         with self.lock:
             self.generation += 1
@@ -203,6 +214,7 @@ class Machine:
             if self.status != "off":
                 self.set_status("off")
 
+    # Runs in the background: reads the Xv6 console until QEMU stops.
     def _reader(self, sock, gen, interval):
         parser = FeedParser(self._on_frame, self._on_text)
         while True:
@@ -222,6 +234,7 @@ class Machine:
                     self.set_status("running")
                     self._send("uifeed %d &\n" % interval)
 
+    # Keeps the console text and watches it for boot and crash messages.
     def _on_text(self, s):
         s = s.replace("\r", "")
         if self.status == "booting":
@@ -231,6 +244,7 @@ class Machine:
         if "panic:" in self.text[-400:] and self.status != "panic":
             self.set_status("panic", "The Xv6 kernel panicked. See the console.")
 
+    # Stores a new sample and its new exit records, and sends them to the pages.
     def _on_frame(self, system, procs, exits):
         self.last_frame = time.monotonic()
         fresh = [x for x in exits if x["seq"] not in self.exits]
@@ -243,6 +257,7 @@ class Machine:
             self.frames.append(frame)
         self.publish({"type": "frame", "frame": frame, "exits": fresh})
 
+    # Sends raw characters to the Xv6 console.
     def _send(self, s):
         self.sock.sendall(s.encode("ascii"))
 
@@ -252,6 +267,7 @@ class Machine:
             raise ValueError("Commands are 1 to 100 plain characters.")
         self._type(text + "\n")
 
+    # Types text at the Xv6 shell, waiting first for the feed to be quiet.
     def _type(self, s):
         with self.lock:
             if self.status != "running":
@@ -266,6 +282,7 @@ class Machine:
                 raise RuntimeError("Xv6 is not running.")
             self._send(s)
 
+    # Starts `count` copies of a demo workload in the background.
     def launch(self, name, count):
         if name not in WORKLOADS:
             raise ValueError("Unknown workload.")
@@ -278,6 +295,7 @@ class Handler(BaseHTTPRequestHandler):
     port = 0
     protocol_version = "HTTP/1.1"
 
+    # Keeps the terminal quiet: no line per request.
     def log_message(self, *a):
         pass
 
@@ -286,6 +304,7 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         return host in ("127.0.0.1:%d" % self.port, "localhost:%d" % self.port)
 
+    # Sends an HTTP response; dicts and lists are sent as JSON.
     def _reply(self, code, body, ctype="application/json"):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
@@ -296,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    # Serves the page, and the live event stream at /events.
     def do_GET(self):
         if not self._local():
             return self._reply(403, {"error": "forbidden"})
@@ -305,6 +325,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._events()
         self._reply(404, {"error": "not found"})
 
+    # Streams machine updates to one page until it closes.
     def _events(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -326,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.machine.clients.discard(q)
 
+    # Handles the page's buttons: start, stop, launch, kill, command, procdump.
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
         if not self._local() or self.headers.get("X-Xv6-UI") != "1" or size > 4096:
@@ -364,6 +386,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
+# Starts the web server on 127.0.0.1 and serves until Ctrl-C.
 def main():
     ap = argparse.ArgumentParser(description="Live dashboard for Xv6 process accounting")
     ap.add_argument("--port", type=int, default=8765)

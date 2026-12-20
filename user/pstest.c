@@ -5,6 +5,8 @@
 
 static struct pstat tab[64];   // global: too big for the 4 KB stack
 
+// Prints the getprocs() table and the sysstat() totals, then checks that
+// bad arguments return -1.
 int
 main(void)
 {

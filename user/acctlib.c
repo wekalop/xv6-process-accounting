@@ -31,6 +31,8 @@ static char seen[MAXTRACK];           // slot was in the current getprocs() snap
 
 // ======================= sampler (member 4) =======================
 
+// Forgets every tracked process and the machine totals.
+// Call once before the first acct_sample().
 void
 acct_init(void)
 {
@@ -92,6 +94,7 @@ pct10_of(uint dcpu, uint dt)
   return v > 1000 ? 1000 : (uint)v;
 }
 
+// Converts bytes to KB, capped at 65535 so it fits in the history ring.
 static uint
 kb_of(uint64 bytes)
 {
@@ -265,12 +268,14 @@ acct_sample(void)
   return 0;
 }
 
+// Returns the array of tracked processes (MAXTRACK slots).
 struct hslot *
 acct_slots(void)
 {
   return slots;
 }
 
+// Returns the machine-wide totals from the latest sample.
 struct acctsys *
 acct_sys(void)
 {
@@ -318,6 +323,8 @@ hist_get(struct hslot *s, ushort *out, int n)
     return n;
 }
 
+// Sort helper for top_n(): returns 1 if process a should be listed
+// before b for this key (biggest first; ties go to the lower PID).
 static int
 comes_before(struct hslot *a, struct hslot *b,
              enum acct_key key)
@@ -513,6 +520,7 @@ print_padded(const char *s, int width, int right)
       printf(" ");
 }
 
+// Prints a number right-aligned in a column `width` characters wide.
 void
 print_uint_padded(uint v, int width)
 {

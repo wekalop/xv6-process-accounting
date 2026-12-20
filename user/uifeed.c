@@ -24,6 +24,7 @@ static char line[256];
 static int len;
 static struct acctrec recs[32];
 
+// Adds one character to the line being built.
 static void
 put_char(char c)
 {
@@ -31,6 +32,7 @@ put_char(char c)
     line[len++] = c;
 }
 
+// Adds a comma and a number to the line.
 static void
 put_num(uint64 v)
 {
@@ -46,6 +48,7 @@ put_num(uint64 v)
     put_char(d[--n]);
 }
 
+// Like put_num(), but allows negative numbers.
 static void
 put_int(int v)
 {
@@ -64,6 +67,8 @@ put_int(int v)
   len++;
 }
 
+// Adds a comma and a process name. Characters the dashboard uses as
+// markers are replaced with '?'.
 static void
 put_name(const char *s)
 {
@@ -74,6 +79,8 @@ put_name(const char *s)
   }
 }
 
+// Starts a new line of the given type: S (machine), P (process),
+// X (exit record) or E (end of sample).
 static void
 begin(char type)
 {
@@ -82,6 +89,8 @@ begin(char type)
   line[len++] = type;
 }
 
+// Ends the line with a checksum, so the dashboard can spot damaged
+// lines, and prints it.
 static void
 finish(void)
 {
@@ -126,6 +135,7 @@ send_exits(uint since)
   return since;
 }
 
+// Sends one P line per live process. Returns how many were sent.
 static int
 send_procs(void)
 {
@@ -156,6 +166,8 @@ send_procs(void)
   return n;
 }
 
+// uifeed [INTERVAL]: samples forever and prints each sample for the
+// dashboard.
 int
 main(int argc, char **argv)
 {
